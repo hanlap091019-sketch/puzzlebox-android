@@ -20,6 +20,7 @@
             android:id="@+id/btnBack"
             style="@style/GameActionButton"
             android:layout_width="44dp"
+            android:layout_height="44dp"
             android:paddingStart="0dp"
             android:paddingEnd="0dp"
             android:text="←"
@@ -39,6 +40,7 @@
             android:id="@+id/btnSize"
             style="@style/GameActionButton"
             android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:text="10×10 ▾" />
     </LinearLayout>
 
@@ -127,6 +129,7 @@
             android:id="@+id/btnMode"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_weight="1.25"
             android:backgroundTint="@color/nonogram_accent"
             android:text="■ Tô ô"
@@ -136,6 +139,7 @@
             android:id="@+id/btnHint"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="0.9"
             android:text="💡 Gợi ý" />
@@ -144,6 +148,7 @@
             android:id="@+id/btnUndo"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="0.8"
             android:text="↶" />
@@ -152,6 +157,7 @@
             android:id="@+id/btnResetZoom"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="0.8"
             android:text="⊡" />
@@ -160,6 +166,7 @@
             android:id="@+id/btnNewGame"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="0.9"
             android:text="↻ Mới" />

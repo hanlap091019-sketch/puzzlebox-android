@@ -20,6 +20,7 @@
             android:id="@+id/btnBack"
             style="@style/GameActionButton"
             android:layout_width="44dp"
+            android:layout_height="44dp"
             android:paddingStart="0dp"
             android:paddingEnd="0dp"
             android:text="←"
@@ -39,6 +40,7 @@
             android:id="@+id/btnSize"
             style="@style/GameActionButton"
             android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:text="9×9 ▾" />
     </LinearLayout>
 
@@ -127,6 +129,7 @@
             android:id="@+id/btnMode"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_weight="1.3"
             android:backgroundTint="@color/minesweeper_accent"
             android:text="⛏ Mở ô"
@@ -136,6 +139,7 @@
             android:id="@+id/btnResetZoom"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:text="⊡ Thu gọn" />
@@ -144,6 +148,7 @@
             android:id="@+id/btnNewGame"
             style="@style/GameActionButton"
             android:layout_width="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:text="↻ Ván mới" />
