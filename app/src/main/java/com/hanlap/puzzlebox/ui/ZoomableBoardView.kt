@@ -47,8 +47,9 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
     private var downY = 0f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
-    private var lastFocusX = 0f
-    private var lastFocusY = 0f
+    private var multiFocusX = 0f
+    private var multiFocusY = 0f
+    private var hasMultiFocus = false
 
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var isDragging = false
@@ -79,8 +80,6 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                     onBrushDragEnd()
                 }
                 cancelPendingLongPress()
-                lastFocusX = detector.focusX
-                lastFocusY = detector.focusY
                 return true
             }
 
@@ -93,16 +92,9 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                 val focusX = detector.focusX
                 val focusY = detector.focusY
 
-                // Zoom anchored at focal point
+                // Zoom anchored at focal point (2-finger pan is handled directly in onTouchEvent)
                 translateX = focusX - (focusX - translateX) * appliedFactor
                 translateY = focusY - (focusY - translateY) * appliedFactor
-
-                // Also follow two-finger pan movement
-                translateX += (focusX - lastFocusX)
-                translateY += (focusY - lastFocusY)
-
-                lastFocusX = focusX
-                lastFocusY = focusY
                 scaleFactor = newScale
 
                 clampTranslation()
@@ -251,9 +243,28 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
         handler.removeCallbacks(longPressRunnable)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
+    private fun updateMultiFocus(event: MotionEvent, skipIndex: Int = -1): Boolean {
+        var sumX = 0f
+        var sumY = 0f
+        var count = 0
+        for (i in 0 until event.pointerCount) {
+            if (i == skipIndex) continue
+            sumX += event.getX(i)
+            sumY += event.getY(i)
+            count++
+        }
+        return if (count >= 2) {
+            multiFocusX = sumX / count
+            multiFocusY = sumY / count
+            hasMultiFocus = true
+            true
+        } else {
+            hasMultiFocus = false
+            false
+        }
+    }
 
+    override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = event.getPointerId(0)
@@ -263,6 +274,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                 lastTouchY = event.y
                 isDragging = false
                 hadMultiTouch = false
+                hasMultiFocus = false
                 longPressTriggered = false
                 parent?.requestDisallowInterceptTouchEvent(true)
                 handler.postDelayed(longPressRunnable, longPressTimeout)
@@ -270,7 +282,12 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 hadMultiTouch = true
+                if (isBrushDragging) {
+                    isBrushDragging = false
+                    onBrushDragEnd()
+                }
                 cancelPendingLongPress()
+                updateMultiFocus(event)
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
 
@@ -282,6 +299,21 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                         onBrushDragEnd()
                     }
                     cancelPendingLongPress()
+
+                    val prevX = multiFocusX
+                    val prevY = multiFocusY
+                    val hadPrev = hasMultiFocus
+                    if (updateMultiFocus(event) && hadPrev) {
+                        val dx = multiFocusX - prevX
+                        val dy = multiFocusY - prevY
+                        if (dx != 0f || dy != 0f) {
+                            translateX += dx
+                            translateY += dy
+                            clampTranslation()
+                            onTransformChanged()
+                            invalidate()
+                        }
+                    }
                 } else if (!isScaling && !hadMultiTouch) {
                     val index = event.findPointerIndex(activePointerId)
                     if (index >= 0) {
@@ -318,6 +350,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             MotionEvent.ACTION_POINTER_UP -> {
                 val pointerIndex = event.actionIndex
                 val pointerId = event.getPointerId(pointerIndex)
+                updateMultiFocus(event, skipIndex = pointerIndex)
                 if (pointerId == activePointerId) {
                     val newIndex = if (pointerIndex == 0) 1 else 0
                     if (newIndex < event.pointerCount) {
@@ -340,6 +373,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 isDragging = false
                 hadMultiTouch = false
+                hasMultiFocus = false
                 longPressTriggered = false
             }
 
@@ -353,9 +387,11 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                 isDragging = false
                 isScaling = false
                 hadMultiTouch = false
+                hasMultiFocus = false
                 longPressTriggered = false
             }
         }
+        scaleDetector.onTouchEvent(event)
         return true
     }
 
