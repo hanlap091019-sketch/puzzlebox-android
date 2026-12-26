@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PuzzleBox</string>
+    <string name="app_subtitle">Dò Mìn • Cờ Caro • Nonogram • Sudoku</string>
+    <string name="game_minesweeper">Dò Mìn</string>
+    <string name="game_minesweeper_desc">Mở ô an toàn, cắm cờ và tránh mìn • Nhiều kích thước đến 24×24</string>
+    <string name="game_caro">Cờ Caro</string>
+    <string name="game_caro_desc">5 quân liên tiếp để thắng • Đấu máy AI hoặc 2 người</string>
+    <string name="game_nonogram">Nonogram</string>
+    <string name="game_nonogram_desc">Giải mã hình ảnh từ gợi ý số • Từ 5×5 đến 20×20</string>
+    <string name="game_sudoku">Sudoku</string>
+    <string name="game_sudoku_desc">Điền số logic có ghi chú nháp • 4×4, 6×6 và 9×9</string>
+    <string name="zoom_hint">Chụm 2 ngón để phóng to • Kéo để di chuyển • Nhấn giữ để đánh dấu</string>
+    <string name="action_new_game">Ván mới</string>
+    <string name="action_reset_zoom">Thu gọn</string>
+    <string name="action_undo">Đi lại</string>
+    <string name="action_hint">Gợi ý</string>
+</resources>
