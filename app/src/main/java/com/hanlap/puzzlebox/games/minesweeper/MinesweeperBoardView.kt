@@ -175,7 +175,7 @@ class MinesweeperBoardView @JvmOverloads constructor(
 
         val i = idx(r, c)
         if (revealed[i]) {
-            if (!flagMode && adjacent[i] > 0) {
+            if (adjacent[i] > 0) {
                 chordCell(r, c)
             }
             return

@@ -91,7 +91,28 @@ class NonogramBoardView @JvmOverloads constructor(
         mistakes = 0
         solved = false
         recomputeRunsAndMetrics()
+        autoCrossZeroClues()
         notifyState()
+    }
+
+    private fun autoCrossZeroClues() {
+        val n = puzzle.size
+        for (r in 0 until n) {
+            val clues = puzzle.rowClues[r]
+            if (clues.size == 1 && clues[0] == 0) {
+                for (c in 0 until n) {
+                    if (state[r][c] == 0) state[r][c] = 2
+                }
+            }
+        }
+        for (c in 0 until n) {
+            val clues = puzzle.colClues[c]
+            if (clues.size == 1 && clues[0] == 0) {
+                for (r in 0 until n) {
+                    if (state[r][c] == 0) state[r][c] = 2
+                }
+            }
+        }
     }
 
     private fun recomputeRunsAndMetrics() {
@@ -351,6 +372,7 @@ class NonogramBoardView @JvmOverloads constructor(
             mistakes = m
             solved = isSolved
             recomputeRunsAndMetrics()
+            autoCrossZeroClues()
             notifyState()
             true
         } catch (_: Exception) {

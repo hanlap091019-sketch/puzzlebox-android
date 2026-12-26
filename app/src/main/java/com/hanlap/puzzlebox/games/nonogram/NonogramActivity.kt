@@ -54,10 +54,6 @@ class NonogramActivity : AppCompatActivity() {
             binding.boardView.tool = NonogramTool.CROSS
             updateToolButtons()
         }
-        binding.btnPan.setOnClickListener {
-            binding.boardView.tool = NonogramTool.PAN
-            updateToolButtons()
-        }
 
         binding.boardView.onStateChanged = { filled, target, mistakes, solved, title ->
             binding.tvProgress.text = "▦ $filled/$target"
@@ -129,9 +125,6 @@ class NonogramActivity : AppCompatActivity() {
 
         binding.btnCross.setBackgroundColor(if (t == NonogramTool.CROSS) ContextCompat.getColor(this, R.color.accent_amber) else inactive)
         binding.btnCross.alpha = if (t == NonogramTool.CROSS) 1f else 0.7f
-
-        binding.btnPan.setBackgroundColor(if (t == NonogramTool.PAN) ContextCompat.getColor(this, R.color.accent_indigo) else inactive)
-        binding.btnPan.alpha = if (t == NonogramTool.PAN) 1f else 0.7f
     }
 
     private fun showSizeDialog() {

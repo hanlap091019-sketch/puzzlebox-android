@@ -156,16 +156,6 @@
                 android:minHeight="40dp"
                 android:text="✕ Đánh X"
                 android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnPan"
-                style="@style/GameActionButton"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="0.85"
-                android:minHeight="40dp"
-                android:text="✋ Kéo" />
         </LinearLayout>
 
         <LinearLayout
