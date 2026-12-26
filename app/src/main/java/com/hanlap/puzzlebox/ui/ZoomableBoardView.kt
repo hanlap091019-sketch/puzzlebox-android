@@ -73,7 +73,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                 isScaling = true
                 hadMultiTouch = true
-                cancelLongPress()
+                cancelPendingLongPress()
                 lastFocusX = detector.focusX
                 lastFocusY = detector.focusY
                 return true
@@ -219,7 +219,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
         onDrawOverlay(canvas)
     }
 
-    private fun cancelLongPress() {
+    private fun cancelPendingLongPress() {
         handler.removeCallbacks(longPressRunnable)
     }
 
@@ -242,14 +242,14 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 hadMultiTouch = true
-                cancelLongPress()
+                cancelPendingLongPress()
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
 
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount > 1) {
                     hadMultiTouch = true
-                    cancelLongPress()
+                    cancelPendingLongPress()
                 } else if (!isScaling && !hadMultiTouch) {
                     val index = event.findPointerIndex(activePointerId)
                     if (index >= 0) {
@@ -259,7 +259,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                         val dy = y - lastTouchY
                         if (!isDragging && hypot(x - downX, y - downY) > touchSlop) {
                             isDragging = true
-                            cancelLongPress()
+                            cancelPendingLongPress()
                         }
                         if (isDragging) {
                             translateX += dx
@@ -288,7 +288,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
-                cancelLongPress()
+                cancelPendingLongPress()
                 if (!isDragging && !isScaling && !hadMultiTouch && !longPressTriggered) {
                     screenToWorld(event.x, event.y, tempPoint)
                     onBoardTap(tempPoint.x, tempPoint.y)
@@ -300,7 +300,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                cancelLongPress()
+                cancelPendingLongPress()
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 isDragging = false
                 isScaling = false
@@ -312,7 +312,7 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        cancelLongPress()
+        cancelPendingLongPress()
         super.onDetachedFromWindow()
     }
 }
