@@ -53,13 +53,14 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var isDragging = false
     private var isScaling = false
+    private var isBrushDragging = false
     private var hadMultiTouch = false
     private var longPressTriggered = false
 
     private val tempPoint = PointF()
 
     private val longPressRunnable = Runnable {
-        if (!isDragging && !isScaling && !hadMultiTouch && activePointerId != MotionEvent.INVALID_POINTER_ID) {
+        if (!isDragging && !isScaling && !isBrushDragging && !hadMultiTouch && activePointerId != MotionEvent.INVALID_POINTER_ID) {
             longPressTriggered = true
             screenToWorld(downX, downY, tempPoint)
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -73,6 +74,10 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                 isScaling = true
                 hadMultiTouch = true
+                if (isBrushDragging) {
+                    isBrushDragging = false
+                    onBrushDragEnd()
+                }
                 cancelPendingLongPress()
                 lastFocusX = detector.focusX
                 lastFocusY = detector.focusY
@@ -120,6 +125,15 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
     protected abstract fun onBoardTap(worldX: Float, worldY: Float)
     protected open fun onBoardLongPress(worldX: Float, worldY: Float) {}
 
+    /**
+     * Subclasses can override these to capture 1-finger drag inside the board
+     * for bulk painting (e.g. Nonogram). Two-finger pinch/pan always works regardless.
+     */
+    protected open fun canStartBrushDrag(worldX: Float, worldY: Float): Boolean = false
+    protected open fun onBrushDragStart(worldX: Float, worldY: Float) {}
+    protected open fun onBrushDragMove(worldX: Float, worldY: Float) {}
+    protected open fun onBrushDragEnd() {}
+
     protected fun setWorldSize(width: Float, height: Float, resetCamera: Boolean = true) {
         worldWidth = max(1f, width)
         worldHeight = max(1f, height)
@@ -129,6 +143,20 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             fitCalculated = false
             invalidate()
         }
+    }
+
+    /**
+     * Updates world dimensions while preserving the current visible camera position
+     * by shifting translation by (shiftX, shiftY) in world units.
+     */
+    protected fun expandWorldSize(newWidth: Float, newHeight: Float, shiftWorldX: Float, shiftWorldY: Float) {
+        worldWidth = max(1f, newWidth)
+        worldHeight = max(1f, newHeight)
+        translateX -= shiftWorldX * scaleFactor
+        translateY -= shiftWorldY * scaleFactor
+        clampTranslation()
+        onTransformChanged()
+        invalidate()
     }
 
     fun resetZoom() {
@@ -249,6 +277,10 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount > 1) {
                     hadMultiTouch = true
+                    if (isBrushDragging) {
+                        isBrushDragging = false
+                        onBrushDragEnd()
+                    }
                     cancelPendingLongPress()
                 } else if (!isScaling && !hadMultiTouch) {
                     val index = event.findPointerIndex(activePointerId)
@@ -257,11 +289,20 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
                         val y = event.getY(index)
                         val dx = x - lastTouchX
                         val dy = y - lastTouchY
-                        if (!isDragging && hypot(x - downX, y - downY) > touchSlop) {
-                            isDragging = true
+                        if (!isDragging && !isBrushDragging && hypot(x - downX, y - downY) > touchSlop) {
                             cancelPendingLongPress()
+                            screenToWorld(downX, downY, tempPoint)
+                            if (canStartBrushDrag(tempPoint.x, tempPoint.y)) {
+                                isBrushDragging = true
+                                onBrushDragStart(tempPoint.x, tempPoint.y)
+                            } else {
+                                isDragging = true
+                            }
                         }
-                        if (isDragging) {
+                        if (isBrushDragging) {
+                            screenToWorld(x, y, tempPoint)
+                            onBrushDragMove(tempPoint.x, tempPoint.y)
+                        } else if (isDragging) {
                             translateX += dx
                             translateY += dy
                             clampTranslation()
@@ -289,7 +330,10 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP -> {
                 cancelPendingLongPress()
-                if (!isDragging && !isScaling && !hadMultiTouch && !longPressTriggered) {
+                if (isBrushDragging) {
+                    isBrushDragging = false
+                    onBrushDragEnd()
+                } else if (!isDragging && !isScaling && !hadMultiTouch && !longPressTriggered) {
                     screenToWorld(event.x, event.y, tempPoint)
                     onBoardTap(tempPoint.x, tempPoint.y)
                 }
@@ -301,6 +345,10 @@ abstract class ZoomableBoardView @JvmOverloads constructor(
 
             MotionEvent.ACTION_CANCEL -> {
                 cancelPendingLongPress()
+                if (isBrushDragging) {
+                    isBrushDragging = false
+                    onBrushDragEnd()
+                }
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 isDragging = false
                 isScaling = false

@@ -7,12 +7,15 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.hanlap.puzzlebox.R
+import com.hanlap.puzzlebox.data.GameStateStore
 import com.hanlap.puzzlebox.data.Prefs
 import com.hanlap.puzzlebox.databinding.ActivityMinesweeperBinding
+import com.hanlap.puzzlebox.ui.EdgeToEdgeHelper
 
 class MinesweeperActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMinesweeperBinding
+    private val saveKey = "minesweeper_state"
 
     private val presets = listOf(
         MinesweeperPreset("9×9 • Dễ (10 mìn)", 9, 9, 10),
@@ -41,33 +44,35 @@ class MinesweeperActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMinesweeperBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        EdgeToEdgeHelper.applySystemBarInsets(binding.root)
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnSize.setOnClickListener { showSizeDialog() }
         binding.btnNewGame.setOnClickListener { startGame(currentPreset) }
         binding.btnResetZoom.setOnClickListener { binding.boardView.resetZoom() }
 
-        binding.btnMode.setOnClickListener {
-            binding.boardView.flagMode = !binding.boardView.flagMode
-            updateModeButton()
+        binding.btnModeOpen.setOnClickListener {
+            binding.boardView.flagMode = false
+            updateModeButtons()
+        }
+        binding.btnModeBomb.setOnClickListener {
+            binding.boardView.flagMode = true
+            updateModeButtons()
         }
 
         binding.boardView.onFirstMove = {
-            if (!timerRunning) {
-                timerRunning = true
-                timerHandler.postDelayed(timerRunnable, 1000L)
-            }
+            startTimer()
         }
 
         binding.boardView.onStateChanged = { remaining, status ->
             binding.tvMines.text = "💣 $remaining"
             when (status) {
                 GameStatus.READY -> {
-                    binding.tvStatus.text = "Chạm để mở ô • Nhấn giữ để cắm cờ • Chụm 2 ngón zoom"
+                    binding.tvStatus.text = "Chọn 'Mở' hoặc 'Bom' • Nhấn giữ để đánh dấu nhanh"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
                 }
                 GameStatus.PLAYING -> {
-                    binding.tvStatus.text = "Đang chơi • Chạm vào số đã mở để mở nhanh ô kề"
+                    binding.tvStatus.text = "Đang chơi • Chạm số đã mở để mở nhanh ô kề"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
                 }
                 GameStatus.WON -> {
@@ -75,18 +80,21 @@ class MinesweeperActivity : AppCompatActivity() {
                     val key = "ms_${currentPreset.rows}x${currentPreset.cols}_${currentPreset.mines}"
                     val isBest = Prefs.saveBestTime(this, key, elapsedSeconds)
                     updateBestTime()
-                    binding.tvStatus.text = if (isBest) "🎉 Chiến thắng! Kỷ lục mới: ${Prefs.formatTime(elapsedSeconds)}" else "🎉 Chiến thắng trong ${Prefs.formatTime(elapsedSeconds)}!"
+                    binding.tvStatus.text = if (isBest) "🎉 Thắng! Kỷ lục mới: ${Prefs.formatTime(elapsedSeconds)}" else "🎉 Chiến thắng trong ${Prefs.formatTime(elapsedSeconds)}!"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
                 }
                 GameStatus.LOST -> {
                     stopTimer()
-                    binding.tvStatus.text = "💥 Trúng mìn rồi! Nhấn 'Ván mới' để chơi lại"
+                    binding.tvStatus.text = "💥 Trúng mìn rồi! Nhấn 'Mới' để chơi lại"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
                 }
             }
+            saveGameState()
         }
 
-        startGame(currentPreset)
+        if (!restoreGameState()) {
+            startGame(currentPreset)
+        }
     }
 
     private fun startGame(preset: MinesweeperPreset) {
@@ -96,9 +104,41 @@ class MinesweeperActivity : AppCompatActivity() {
         binding.tvTimer.text = "⏱ 00:00"
         binding.btnSize.text = "${preset.rows}×${preset.cols} ▾"
         binding.boardView.flagMode = false
-        updateModeButton()
+        updateModeButtons()
         updateBestTime()
         binding.boardView.newGame(preset.rows, preset.cols, preset.mines)
+        saveGameState()
+    }
+
+    private fun saveGameState() {
+        val payload = "${presets.indexOf(currentPreset)}#$elapsedSeconds#${binding.boardView.serialize()}"
+        GameStateStore.save(this, saveKey, payload)
+    }
+
+    private fun restoreGameState(): Boolean {
+        val raw = GameStateStore.load(this, saveKey) ?: return false
+        val parts = raw.split('#', limit = 3)
+        if (parts.size < 3) return false
+        val presetIdx = parts[0].toIntOrNull()?.coerceIn(0, presets.lastIndex) ?: return false
+        val savedTime = parts[1].toIntOrNull() ?: 0
+        currentPreset = presets[presetIdx]
+        elapsedSeconds = savedTime
+        binding.btnSize.text = "${currentPreset.rows}×${currentPreset.cols} ▾"
+        binding.tvTimer.text = "⏱ ${Prefs.formatTime(elapsedSeconds)}"
+        updateBestTime()
+        updateModeButtons()
+        val ok = binding.boardView.restore(parts[2])
+        if (ok && binding.boardView.status == GameStatus.PLAYING) {
+            startTimer()
+        }
+        return ok
+    }
+
+    private fun startTimer() {
+        if (!timerRunning) {
+            timerRunning = true
+            timerHandler.postDelayed(timerRunnable, 1000L)
+        }
     }
 
     private fun updateBestTime() {
@@ -107,14 +147,17 @@ class MinesweeperActivity : AppCompatActivity() {
         binding.tvBest.text = if (best >= 0) "🏆 ${Prefs.formatTime(best)}" else "🏆 --:--"
     }
 
-    private fun updateModeButton() {
-        if (binding.boardView.flagMode) {
-            binding.btnMode.text = "🚩 Cắm cờ"
-            binding.btnMode.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_amber))
-        } else {
-            binding.btnMode.text = "⛏ Mở ô"
-            binding.btnMode.setBackgroundColor(ContextCompat.getColor(this, R.color.minesweeper_accent))
-        }
+    private fun updateModeButtons() {
+        val isFlag = binding.boardView.flagMode
+        val inactive = ContextCompat.getColor(this, R.color.bg_surface_elevated)
+        binding.btnModeOpen.setBackgroundColor(
+            if (!isFlag) ContextCompat.getColor(this, R.color.accent_emerald) else inactive
+        )
+        binding.btnModeOpen.alpha = if (!isFlag) 1f else 0.72f
+        binding.btnModeBomb.setBackgroundColor(
+            if (isFlag) ContextCompat.getColor(this, R.color.minesweeper_accent) else inactive
+        )
+        binding.btnModeBomb.alpha = if (isFlag) 1f else 0.72f
     }
 
     private fun showSizeDialog() {
@@ -133,6 +176,11 @@ class MinesweeperActivity : AppCompatActivity() {
     private fun stopTimer() {
         timerRunning = false
         timerHandler.removeCallbacks(timerRunnable)
+    }
+
+    override fun onPause() {
+        saveGameState()
+        super.onPause()
     }
 
     override fun onDestroy() {

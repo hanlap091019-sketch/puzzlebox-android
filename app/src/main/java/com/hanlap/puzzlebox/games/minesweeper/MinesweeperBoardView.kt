@@ -300,6 +300,73 @@ class MinesweeperBoardView @JvmOverloads constructor(
         onStateChanged?.invoke(totalMines - flaggedCount, status)
     }
 
+    fun serialize(): String {
+        val sb = StringBuilder()
+        sb.append(rows).append('|').append(cols).append('|').append(totalMines).append('|')
+        sb.append(if (firstClickDone) 1 else 0).append('|')
+        sb.append(status.name).append('|')
+        sb.append(explodedIndex).append('|')
+        sb.append(mines.joinToString("") { if (it) "1" else "0" }).append('|')
+        sb.append(revealed.joinToString("") { if (it) "1" else "0" }).append('|')
+        sb.append(flagged.joinToString("") { if (it) "1" else "0" })
+        return sb.toString()
+    }
+
+    fun restore(data: String): Boolean {
+        return try {
+            val parts = data.split('|')
+            if (parts.size < 9) return false
+            val r = parts[0].toInt()
+            val c = parts[1].toInt()
+            val m = parts[2].toInt()
+            val first = parts[3] == "1"
+            val st = GameStatus.valueOf(parts[4])
+            val exp = parts[5].toInt()
+            val size = r * c
+            if (parts[6].length != size || parts[7].length != size || parts[8].length != size) return false
+
+            rows = r
+            cols = c
+            totalMines = m
+            firstClickDone = first
+            status = st
+            explodedIndex = exp
+            mines = BooleanArray(size) { parts[6][it] == '1' }
+            revealed = BooleanArray(size) { parts[7][it] == '1' }
+            flagged = BooleanArray(size) { parts[8][it] == '1' }
+            adjacent = IntArray(size)
+            revealedCount = revealed.count { it }
+            flaggedCount = flagged.count { it }
+
+            if (firstClickDone) {
+                for (rr in 0 until rows) {
+                    for (cc in 0 until cols) {
+                        var count = 0
+                        for (dr in -1..1) {
+                            for (dc in -1..1) {
+                                if (dr == 0 && dc == 0) continue
+                                val nr = rr + dr
+                                val nc = cc + dc
+                                if (nr in 0 until rows && nc in 0 until cols && mines[idx(nr, nc)]) count++
+                            }
+                        }
+                        adjacent[idx(rr, cc)] = count
+                    }
+                }
+            }
+
+            setWorldSize(
+                cols * cellSize + boardPadding * 2f,
+                rows * cellSize + boardPadding * 2f,
+                resetCamera = true
+            )
+            notifyState()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun onDrawBoard(canvas: Canvas) {
         rect.set(0f, 0f, worldWidth, worldHeight)
         canvas.drawRoundRect(rect, 18f, 18f, boardBgPaint)

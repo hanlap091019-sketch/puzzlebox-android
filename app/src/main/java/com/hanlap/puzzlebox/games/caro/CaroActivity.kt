@@ -5,21 +5,24 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.hanlap.puzzlebox.R
+import com.hanlap.puzzlebox.data.GameStateStore
 import com.hanlap.puzzlebox.data.Prefs
 import com.hanlap.puzzlebox.databinding.ActivityCaroBinding
+import com.hanlap.puzzlebox.ui.EdgeToEdgeHelper
 
 class CaroActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityCaroBinding
+    private val saveKey = "caro_state"
 
-    private val sizes = listOf(11, 15, 19, 25)
-    private var currentSize = 15
+    private var currentType = CaroBoardType.INFINITE
     private var currentMode = CaroMode.AI_MEDIUM
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityCaroBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        EdgeToEdgeHelper.applySystemBarInsets(binding.root)
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnSize.setOnClickListener { showSizeDialog() }
@@ -28,13 +31,14 @@ class CaroActivity : AppCompatActivity() {
         binding.btnResetZoom.setOnClickListener { binding.boardView.resetZoom() }
         binding.btnNewGame.setOnClickListener { startGame() }
 
-        binding.boardView.onStateChanged = { player, winner, moves, aiThinking ->
-            binding.tvMoves.text = "Nước: $moves"
+        binding.boardView.onStateChanged = { player, winner, moves, aiThinking, boardInfo ->
+            binding.tvMoves.text = "Nước: $moves ($boardInfo)"
             when (winner) {
                 1 -> {
                     Prefs.incCaroScore(this, "X")
                     updateScores()
-                    binding.tvStatus.text = "🎉 X chiến thắng! (5 quân liên tiếp)"
+                    val need = if (currentType == CaroBoardType.CLASSIC_3X3) "3" else "5"
+                    binding.tvStatus.text = "🎉 X chiến thắng! ($need quân liên tiếp)"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald))
                 }
                 2 -> {
@@ -44,7 +48,7 @@ class CaroActivity : AppCompatActivity() {
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
                 }
                 3 -> {
-                    binding.tvStatus.text = "🤝 Hòa! Bàn cờ đã đầy."
+                    binding.tvStatus.text = "🤝 Hòa!"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
                 }
                 else -> {
@@ -52,26 +56,50 @@ class CaroActivity : AppCompatActivity() {
                         binding.tvStatus.text = "🤖 Máy đang suy nghĩ..."
                     } else {
                         val turn = if (player == 1) "✕ (X)" else if (currentMode == CaroMode.PVP) "○ (O)" else "Máy (O)"
-                        binding.tvStatus.text = "Lượt của $turn • Chụm 2 ngón để phóng to"
+                        val hint = if (currentType == CaroBoardType.INFINITE) "Đánh gần biên bàn tự mở rộng" else "3 quân thẳng hàng thắng"
+                        binding.tvStatus.text = "Lượt $turn • $hint"
                     }
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
                 }
             }
+            saveGameState()
         }
 
         updateScores()
-        startGame()
+        if (!restoreGameState()) {
+            startGame()
+        }
     }
 
     private fun startGame() {
-        binding.btnSize.text = "${currentSize}×${currentSize} ▾"
+        updateHeaderButtons()
+        binding.boardView.newGame(currentType, currentMode)
+        saveGameState()
+    }
+
+    private fun updateHeaderButtons() {
+        binding.btnSize.text = "${currentType.shortLabel} ▾"
         binding.btnMode.text = when (currentMode) {
             CaroMode.AI_EASY -> "AI Dễ ▾"
             CaroMode.AI_MEDIUM -> "AI Vừa ▾"
             CaroMode.AI_HARD -> "AI Khó ▾"
             CaroMode.PVP -> "2 Người ▾"
         }
-        binding.boardView.newGame(currentSize, currentMode)
+    }
+
+    private fun saveGameState() {
+        GameStateStore.save(this, saveKey, binding.boardView.serialize())
+    }
+
+    private fun restoreGameState(): Boolean {
+        val raw = GameStateStore.load(this, saveKey) ?: return false
+        val ok = binding.boardView.restore(raw)
+        if (ok) {
+            currentType = binding.boardView.boardType
+            currentMode = binding.boardView.mode
+            updateHeaderButtons()
+        }
+        return ok
     }
 
     private fun updateScores() {
@@ -80,12 +108,13 @@ class CaroActivity : AppCompatActivity() {
     }
 
     private fun showSizeDialog() {
-        val labels = sizes.map { "${it}×${it}" + if (it == 15) " (Chuẩn)" else if (it == 25) " (Siêu lớn)" else "" }.toTypedArray()
+        val types = CaroBoardType.values()
+        val labels = types.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Chọn kích thước bàn Caro")
-            .setSingleChoiceItems(labels, sizes.indexOf(currentSize)) { d, i ->
+            .setTitle("Chọn kiểu bàn Caro")
+            .setSingleChoiceItems(labels, types.indexOf(currentType)) { d, i ->
                 d.dismiss()
-                currentSize = sizes[i]
+                currentType = types[i]
                 startGame()
             }
             .setNegativeButton("Đóng", null)
@@ -104,5 +133,10 @@ class CaroActivity : AppCompatActivity() {
             }
             .setNegativeButton("Đóng", null)
             .show()
+    }
+
+    override fun onPause() {
+        saveGameState()
+        super.onPause()
     }
 }

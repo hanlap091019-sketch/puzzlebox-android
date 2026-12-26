@@ -11,12 +11,15 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.hanlap.puzzlebox.R
+import com.hanlap.puzzlebox.data.GameStateStore
 import com.hanlap.puzzlebox.data.Prefs
 import com.hanlap.puzzlebox.databinding.ActivitySudokuBinding
+import com.hanlap.puzzlebox.ui.EdgeToEdgeHelper
 
 class SudokuActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySudokuBinding
+    private val saveKey = "sudoku_state"
     private var currentPreset = SudokuGenerator.presets[2] // 9x9 Easy
     private val numButtons = ArrayList<Button>()
 
@@ -37,6 +40,7 @@ class SudokuActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivitySudokuBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        EdgeToEdgeHelper.applySystemBarInsets(binding.root)
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnSize.setOnClickListener { showSizeDialog() }
@@ -65,9 +69,12 @@ class SudokuActivity : AppCompatActivity() {
                 binding.tvStatus.text = "Chọn ô rồi nhấn số • Chụm 2 ngón để phóng to"
                 binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             }
+            saveGameState()
         }
 
-        startGame(currentPreset)
+        if (!restoreGameState()) {
+            startGame(currentPreset)
+        }
     }
 
     private fun startGame(preset: SudokuPreset) {
@@ -81,25 +88,56 @@ class SudokuActivity : AppCompatActivity() {
         buildNumPad(preset.size)
         updateBestTime()
         binding.boardView.newGame(preset)
-        timerRunning = true
-        timerHandler.postDelayed(timerRunnable, 1000L)
+        startTimer()
+        saveGameState()
+    }
+
+    private fun saveGameState() {
+        GameStateStore.save(this, saveKey, "$elapsedSeconds#${binding.boardView.serialize()}")
+    }
+
+    private fun restoreGameState(): Boolean {
+        val raw = GameStateStore.load(this, saveKey) ?: return false
+        val parts = raw.split('#', limit = 2)
+        if (parts.size < 2) return false
+        val savedTime = parts[0].toIntOrNull() ?: 0
+        val tempIdx = parts[1].substringBefore('|').toIntOrNull() ?: return false
+        currentPreset = SudokuGenerator.presets[tempIdx.coerceIn(0, SudokuGenerator.presets.lastIndex)]
+        buildNumPad(currentPreset.size)
+        val ok = binding.boardView.restore(parts[1])
+        if (ok) {
+            elapsedSeconds = savedTime
+            binding.btnSize.text = "${currentPreset.shortLabel} ▾"
+            binding.tvTimer.text = "⏱ ${Prefs.formatTime(elapsedSeconds)}"
+            updateBestTime()
+            updateNotesButton()
+            if (!binding.boardView.solved) startTimer()
+        }
+        return ok
+    }
+
+    private fun startTimer() {
+        if (!timerRunning) {
+            timerRunning = true
+            timerHandler.postDelayed(timerRunnable, 1000L)
+        }
     }
 
     private fun buildNumPad(size: Int) {
         binding.numPad.removeAllViews()
         numButtons.clear()
         val marginPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, 3f, resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, 2.5f, resources.displayMetrics
         ).toInt()
         val heightPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, 52f, resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, 46f, resources.displayMetrics
         ).toInt()
 
         for (num in 1..size) {
             val btn = Button(this).apply {
                 text = num.toString()
                 isAllCaps = false
-                textSize = if (size <= 6) 18f else 15f
+                textSize = if (size <= 6) 17f else 14f
                 setTextColor(ContextCompat.getColor(this@SudokuActivity, R.color.text_primary))
                 setBackgroundResource(R.drawable.bg_numpad_btn)
                 gravity = Gravity.CENTER
@@ -127,7 +165,7 @@ class SudokuActivity : AppCompatActivity() {
             } else {
                 btn.alpha = 1f
                 btn.text = "$num\n($remaining)"
-                btn.textSize = if (size <= 6) 13f else 11f
+                btn.textSize = if (size <= 6) 12f else 10.5f
             }
         }
     }
@@ -163,6 +201,11 @@ class SudokuActivity : AppCompatActivity() {
     private fun stopTimer() {
         timerRunning = false
         timerHandler.removeCallbacks(timerRunnable)
+    }
+
+    override fun onPause() {
+        saveGameState()
+        super.onPause()
     }
 
     override fun onDestroy() {

@@ -238,6 +238,50 @@ class SudokuBoardView @JvmOverloads constructor(
         onStateChanged?.invoke(counts, mistakes, solved)
     }
 
+    fun serialize(): String {
+        val presetIdx = SudokuGenerator.presets.indexOf(puzzle.preset).coerceAtLeast(0)
+        return listOf(
+            presetIdx.toString(),
+            mistakes.toString(),
+            if (solved) "1" else "0",
+            puzzle.solution.joinToString(""),
+            puzzle.initial.joinToString(""),
+            values.joinToString(""),
+            notes.joinToString(",")
+        ).joinToString("|")
+    }
+
+    fun restore(data: String): Boolean {
+        return try {
+            val parts = data.split('|')
+            if (parts.size < 7) return false
+            val presetIdx = parts[0].toInt().coerceIn(0, SudokuGenerator.presets.lastIndex)
+            val preset = SudokuGenerator.presets[presetIdx]
+            val n2 = preset.size * preset.size
+            if (parts[3].length != n2 || parts[4].length != n2 || parts[5].length != n2) return false
+            val sol = IntArray(n2) { parts[3][it] - '0' }
+            val init = IntArray(n2) { parts[4][it] - '0' }
+            val vals = IntArray(n2) { parts[5][it] - '0' }
+            val noteTokens = parts[6].split(',')
+            if (noteTokens.size != n2) return false
+
+            puzzle = SudokuPuzzle(preset, sol, init)
+            values = vals
+            notes = Array(n2) { noteTokens[it].toIntOrNull() ?: 0 }
+            mistakes = parts[1].toInt()
+            solved = parts[2] == "1"
+            selectedIndex = -1
+            undoStack.clear()
+
+            val total = preset.size * cellSize + boardPadding * 2f
+            setWorldSize(total, total, resetCamera = true)
+            notifyState()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun onDrawBoard(canvas: Canvas) {
         val n = puzzle.preset.size
         val br = puzzle.preset.boxRows
