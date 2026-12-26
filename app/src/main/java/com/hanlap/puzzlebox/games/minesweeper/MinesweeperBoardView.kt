@@ -130,41 +130,254 @@ class MinesweeperBoardView @JvmOverloads constructor(
     private fun idx(r: Int, c: Int) = r * cols + c
 
     private fun generateMines(safeR: Int, safeC: Int) {
-        val candidates = ArrayList<Int>(rows * cols)
+        val size = rows * cols
+        val baseCandidates = ArrayList<Int>(size)
         for (r in 0 until rows) {
             for (c in 0 until cols) {
                 val isSafeZone = kotlin.math.abs(r - safeR) <= 1 && kotlin.math.abs(c - safeC) <= 1
-                if (!isSafeZone) candidates.add(idx(r, c))
+                if (!isSafeZone) baseCandidates.add(idx(r, c))
             }
         }
-        // Fallback if board is very dense
-        if (candidates.size < totalMines) {
-            candidates.clear()
+        if (baseCandidates.size < totalMines) {
+            baseCandidates.clear()
             for (r in 0 until rows) {
                 for (c in 0 until cols) {
-                    if (!(r == safeR && c == safeC)) candidates.add(idx(r, c))
+                    if (!(r == safeR && c == safeC)) baseCandidates.add(idx(r, c))
                 }
             }
         }
-        candidates.shuffle(Random(System.nanoTime()))
-        for (i in 0 until totalMines) {
-            mines[candidates[i]] = true
+
+        val maxAttempts = when {
+            size <= 144 -> 90
+            size <= 256 -> 55
+            else -> 28
         }
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                var count = 0
+
+        val rng = Random(System.nanoTime())
+        var bestMines: BooleanArray? = null
+        var bestAdj: IntArray? = null
+        var bestRevealed = -1
+        val targetRevealed = size - totalMines
+
+        val trialMines = BooleanArray(size)
+        val trialAdj = IntArray(size)
+
+        repeat(maxAttempts) {
+            trialMines.fill(false)
+            baseCandidates.shuffle(rng)
+            for (i in 0 until totalMines) {
+                trialMines[baseCandidates[i]] = true
+            }
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    var count = 0
+                    for (dr in -1..1) {
+                        for (dc in -1..1) {
+                            if (dr == 0 && dc == 0) continue
+                            val nr = r + dr
+                            val nc = c + dc
+                            if (nr in 0 until rows && nc in 0 until cols && trialMines[idx(nr, nc)]) count++
+                        }
+                    }
+                    trialAdj[idx(r, c)] = count
+                }
+            }
+
+            val solvedCount = countLogicallyRevealed(trialMines, trialAdj, safeR, safeC)
+            if (solvedCount == targetRevealed) {
+                System.arraycopy(trialMines, 0, mines, 0, size)
+                System.arraycopy(trialAdj, 0, adjacent, 0, size)
+                firstClickDone = true
+                return
+            }
+            if (solvedCount > bestRevealed) {
+                bestRevealed = solvedCount
+                bestMines = trialMines.clone()
+                bestAdj = trialAdj.clone()
+            }
+        }
+
+        if (bestMines != null && bestAdj != null) {
+            System.arraycopy(bestMines!!, 0, mines, 0, size)
+            System.arraycopy(bestAdj!!, 0, adjacent, 0, size)
+        }
+        firstClickDone = true
+    }
+
+    /**
+     * Simulates a pure-logic Minesweeper player from (safeR, safeC).
+     * Uses single-cell rules, pairwise subset elimination (1-2-1, 1-2-2-1, etc.),
+     * and global remaining-mine count checks.
+     */
+    private fun countLogicallyRevealed(
+        m: BooleanArray,
+        adj: IntArray,
+        safeR: Int,
+        safeC: Int
+    ): Int {
+        val size = rows * cols
+        val rev = BooleanArray(size)
+        val flg = BooleanArray(size)
+        var revCount = 0
+        var flgCount = 0
+
+        val queue = ArrayDeque<Int>()
+        fun open(startIdx: Int) {
+            if (rev[startIdx] || flg[startIdx] || m[startIdx]) return
+            rev[startIdx] = true
+            revCount++
+            queue.add(startIdx)
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                if (adj[cur] != 0) continue
+                val cr = cur / cols
+                val cc = cur % cols
+                for (dr in -1..1) {
+                    for (dc in -1..1) {
+                        if (dr == 0 && dc == 0) continue
+                        val nr = cr + dr
+                        val nc = cc + dc
+                        if (nr in 0 until rows && nc in 0 until cols) {
+                            val ni = idx(nr, nc)
+                            if (!rev[ni] && !flg[ni] && !m[ni]) {
+                                rev[ni] = true
+                                revCount++
+                                if (adj[ni] == 0) queue.add(ni)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        open(idx(safeR, safeC))
+
+        // Neighbor scratch list for constraint checks
+        class Constraint(val cells: IntArray, val minesLeft: Int)
+
+        var progressed = true
+        while (progressed && revCount < size - totalMines) {
+            progressed = false
+            val constraints = ArrayList<Constraint>()
+
+            // 1. Single-cell rules & build frontier constraints
+            for (i in 0 until size) {
+                if (!rev[i] || adj[i] == 0) continue
+                val r = i / cols
+                val c = i % cols
+                var hidden = 0
+                var flags = 0
+                val hiddenArr = IntArray(8)
                 for (dr in -1..1) {
                     for (dc in -1..1) {
                         if (dr == 0 && dc == 0) continue
                         val nr = r + dr
                         val nc = c + dc
-                        if (nr in 0 until rows && nc in 0 until cols && mines[idx(nr, nc)]) count++
+                        if (nr in 0 until rows && nc in 0 until cols) {
+                            val ni = idx(nr, nc)
+                            if (flg[ni]) flags++
+                            else if (!rev[ni]) hiddenArr[hidden++] = ni
+                        }
                     }
                 }
-                adjacent[idx(r, c)] = count
+                if (hidden == 0) continue
+                val need = adj[i] - flags
+                if (need == 0) {
+                    for (k in 0 until hidden) open(hiddenArr[k])
+                    progressed = true
+                } else if (need == hidden) {
+                    for (k in 0 until hidden) {
+                        val ni = hiddenArr[k]
+                        if (!flg[ni]) {
+                            flg[ni] = true
+                            flgCount++
+                        }
+                    }
+                    progressed = true
+                } else if (need > 0 && hidden <= 6) {
+                    constraints.add(Constraint(hiddenArr.copyOf(hidden), need))
+                }
+            }
+
+            if (progressed) continue
+
+            // 2. Pairwise subset elimination (A ⊆ B)
+            val cSize = constraints.size
+            for (aIdx in 0 until cSize) {
+                val a = constraints[aIdx]
+                val aFirst = a.cells[0]
+                val aR = aFirst / cols
+                val aC = aFirst % cols
+                for (bIdx in 0 until cSize) {
+                    if (aIdx == bIdx) continue
+                    val b = constraints[bIdx]
+                    if (a.cells.size >= b.cells.size) continue
+                    // Quick spatial filter
+                    val bFirst = b.cells[0]
+                    if (kotlin.math.abs(aR - bFirst / cols) > 3 || kotlin.math.abs(aC - bFirst % cols) > 3) continue
+
+                    // Check if a.cells is a subset of b.cells
+                    var isSubset = true
+                    for (ac in a.cells) {
+                        var found = false
+                        for (bc in b.cells) {
+                            if (ac == bc) {
+                                found = true
+                                break
+                            }
+                        }
+                        if (!found) {
+                            isSubset = false
+                            break
+                        }
+                    }
+                    if (!isSubset) continue
+
+                    val diffMines = b.minesLeft - a.minesLeft
+                    val diffCount = b.cells.size - a.cells.size
+                    if (diffMines == 0) {
+                        for (bc in b.cells) {
+                            if (bc !in a.cells && !rev[bc] && !flg[bc]) {
+                                open(bc)
+                                progressed = true
+                            }
+                        }
+                    } else if (diffMines == diffCount) {
+                        for (bc in b.cells) {
+                            if (bc !in a.cells && !rev[bc] && !flg[bc]) {
+                                flg[bc] = true
+                                flgCount++
+                                progressed = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (progressed) continue
+
+            // 3. Global remaining mine-count rule
+            val remMines = totalMines - flgCount
+            val remHidden = size - revCount - flgCount
+            if (remHidden > 0) {
+                if (remMines == 0) {
+                    for (i in 0 until size) {
+                        if (!rev[i] && !flg[i]) open(i)
+                    }
+                    progressed = true
+                } else if (remMines == remHidden) {
+                    for (i in 0 until size) {
+                        if (!rev[i] && !flg[i]) {
+                            flg[i] = true
+                            flgCount++
+                        }
+                    }
+                    progressed = true
+                }
             }
         }
-        firstClickDone = true
+
+        return revCount
     }
 
     override fun onBoardTap(worldX: Float, worldY: Float) {
