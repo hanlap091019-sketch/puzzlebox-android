@@ -15,11 +15,17 @@
     <color name="accent_amber">#F59E0B</color>
     <color name="accent_rose">#F43F5E</color>
     <color name="accent_violet">#8B5CF6</color>
+    <color name="accent_sky">#38BDF8</color>
+    <color name="accent_orange">#F97316</color>
 
     <color name="minesweeper_accent">#F43F5E</color>
     <color name="caro_accent">#06B6D4</color>
     <color name="nonogram_accent">#10B981</color>
     <color name="sudoku_accent">#8B5CF6</color>
+    <color name="chess_accent">#F59E0B</color>
+    <color name="xiangqi_accent">#EF4444</color>
+    <color name="bridges_accent">#38BDF8</color>
+    <color name="slitherlink_accent">#14B8A6</color>
 
     <color name="ic_launcher_bg">#0F172A</color>
 </resources>
