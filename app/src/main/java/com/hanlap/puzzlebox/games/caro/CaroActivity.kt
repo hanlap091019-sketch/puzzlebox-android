@@ -16,7 +16,7 @@ class CaroActivity : AppCompatActivity() {
     private val saveKey = "caro_state"
 
     private var currentType = CaroBoardType.INFINITE
-    private var currentMode = CaroMode.AI_MEDIUM
+    private var currentMode = CaroMode.AI_5
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,7 +44,7 @@ class CaroActivity : AppCompatActivity() {
                 2 -> {
                     Prefs.incCaroScore(this, "O")
                     updateScores()
-                    binding.tvStatus.text = if (currentMode == CaroMode.PVP) "🎉 O chiến thắng!" else "🤖 Máy (O) chiến thắng!"
+                    binding.tvStatus.text = if (currentMode == CaroMode.PVP) "🎉 O chiến thắng!" else "🤖 Máy (${currentMode.shortLabel}) chiến thắng!"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
                 }
                 3 -> {
@@ -53,9 +53,9 @@ class CaroActivity : AppCompatActivity() {
                 }
                 else -> {
                     if (aiThinking) {
-                        binding.tvStatus.text = "🤖 Máy đang suy nghĩ..."
+                        binding.tvStatus.text = "🤖 ${currentMode.shortLabel} đang suy nghĩ..."
                     } else {
-                        val turn = if (player == 1) "✕ (X)" else if (currentMode == CaroMode.PVP) "○ (O)" else "Máy (O)"
+                        val turn = if (player == 1) "✕ (X)" else if (currentMode == CaroMode.PVP) "○ (O)" else "${currentMode.shortLabel} (O)"
                         val hint = if (currentType == CaroBoardType.INFINITE) "Đánh gần biên bàn tự mở rộng" else "3 quân thẳng hàng thắng"
                         binding.tvStatus.text = "Lượt $turn • $hint"
                     }
@@ -79,12 +79,7 @@ class CaroActivity : AppCompatActivity() {
 
     private fun updateHeaderButtons() {
         binding.btnSize.text = "${currentType.shortLabel} ▾"
-        binding.btnMode.text = when (currentMode) {
-            CaroMode.AI_EASY -> "AI Dễ ▾"
-            CaroMode.AI_MEDIUM -> "AI Vừa ▾"
-            CaroMode.AI_HARD -> "AI Khó ▾"
-            CaroMode.PVP -> "2 Người ▾"
-        }
+        binding.btnMode.text = "${currentMode.shortLabel} ▾"
     }
 
     private fun saveGameState() {

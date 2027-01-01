@@ -13,7 +13,7 @@ class XiangqiActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityXiangqiBinding
     private val saveKey = "xiangqi_state"
-    private var currentMode = XiangqiMode.AI_MEDIUM
+    private var currentMode = XiangqiMode.AI_5
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,7 +43,7 @@ class XiangqiActivity : AppCompatActivity() {
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
                 }
                 else -> {
-                    binding.tvStatus.text = if (aiThinking) "🤖 Máy đang suy nghĩ..." else "Lượt $side • Chụm 2 ngón zoom, kéo 2 ngón trượt"
+                    binding.tvStatus.text = if (aiThinking) "🤖 ${currentMode.shortLabel} đang suy nghĩ..." else "Lượt $side • Chụm 2 ngón zoom, kéo 2 ngón trượt"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
                 }
             }

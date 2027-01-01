@@ -13,7 +13,7 @@ class ChessActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityChessBinding
     private val saveKey = "chess_state"
-    private var currentMode = ChessMode.AI_MEDIUM
+    private var currentMode = ChessMode.AI_5
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,7 +59,7 @@ class ChessActivity : AppCompatActivity() {
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
                 }
                 else -> {
-                    binding.tvStatus.text = if (aiThinking) "🤖 Máy đang tính nước đi..." else "Lượt $side • Chọn quân để xem nước đi hợp lệ"
+                    binding.tvStatus.text = if (aiThinking) "🤖 ${currentMode.shortLabel} đang tính nước đi..." else "Lượt $side • Chọn quân để xem nước đi hợp lệ"
                     binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
                 }
             }

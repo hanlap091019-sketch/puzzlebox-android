@@ -11,15 +11,32 @@ import android.os.Looper
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import com.hanlap.puzzlebox.ui.ZoomableBoardView
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-enum class XiangqiMode(val label: String, val shortLabel: String) {
-    AI_EASY("Đấu máy • Dễ", "AI Dễ"),
-    AI_MEDIUM("Đấu máy • Vừa", "AI Vừa"),
-    AI_HARD("Đấu máy • Khó", "AI Khó"),
-    PVP("2 người chơi", "2 Người")
+enum class XiangqiMode(val level: Int, val label: String, val shortLabel: String) {
+    AI_1(1, "AI Cấp 1 • Tập chơi", "AI 1"),
+    AI_2(2, "AI Cấp 2 • Rất dễ", "AI 2"),
+    AI_3(3, "AI Cấp 3 • Dễ", "AI 3"),
+    AI_4(4, "AI Cấp 4 • Khá dễ", "AI 4"),
+    AI_5(5, "AI Cấp 5 • Trung bình", "AI 5"),
+    AI_6(6, "AI Cấp 6 • Khá", "AI 6"),
+    AI_7(7, "AI Cấp 7 • Khó", "AI 7"),
+    AI_8(8, "AI Cấp 8 • Rất khó", "AI 8"),
+    AI_9(9, "AI Cấp 9 • Cao thủ", "AI 9"),
+    AI_10(10, "AI Cấp 10 • Siêu khó", "AI 10"),
+    PVP(0, "2 người chơi", "2 Người");
+
+    companion object {
+        fun fromSaved(name: String): XiangqiMode = when (name) {
+            "AI_EASY" -> AI_2
+            "AI_MEDIUM" -> AI_5
+            "AI_HARD" -> AI_8
+            else -> values().firstOrNull { it.name == name } ?: AI_5
+        }
+    }
 }
 
 // Piece encoding: >0 Red (bottom, moves first), <0 Black (top)
@@ -34,7 +51,7 @@ class XiangqiBoardView @JvmOverloads constructor(
 
     private val rows = 10
     private val cols = 9
-    var mode: XiangqiMode = XiangqiMode.AI_MEDIUM
+    var mode: XiangqiMode = XiangqiMode.AI_5
 
     private var board = IntArray(rows * cols)
     private var redTurn = true
@@ -42,11 +59,13 @@ class XiangqiBoardView @JvmOverloads constructor(
     private var legalTargets: List<XMove> = emptyList()
     private var lastMove: XMove? = null
     private var aiThinking = false
+    @Volatile
+    private var aiGeneration = 0
     private var gameStatus = "" // "", "CHECK", "RED_WIN", "BLACK_WIN"
 
     private data class Snapshot(val board: IntArray, val redTurn: Boolean, val lastMove: XMove?)
     private val undoStack = ArrayList<Snapshot>()
-    private val aiHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     var onStateChanged: ((redTurn: Boolean, status: String, moveCount: Int, aiThinking: Boolean) -> Unit)? = null
 
@@ -110,13 +129,14 @@ class XiangqiBoardView @JvmOverloads constructor(
 
     init {
         setWorldSize((cols - 1) * cellSize + boardPadding * 2f, (rows - 1) * cellSize + boardPadding * 2f, resetCamera = true)
-        newGame(XiangqiMode.AI_MEDIUM)
+        newGame(XiangqiMode.AI_5)
     }
 
     private fun idx(r: Int, c: Int) = r * cols + c
 
     fun newGame(newMode: XiangqiMode) {
-        aiHandler.removeCallbacksAndMessages(null)
+        aiGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
         mode = newMode
         board = intArrayOf(
             -3, -4, -5, -6, -7, -6, -5, -4, -3,
@@ -142,6 +162,7 @@ class XiangqiBoardView @JvmOverloads constructor(
 
     fun undo() {
         if (undoStack.isEmpty() || aiThinking) return
+        aiGeneration++
         val steps = if (mode != XiangqiMode.PVP && redTurn && undoStack.size >= 2) 2 else 1
         repeat(steps) {
             if (undoStack.isNotEmpty()) {
@@ -200,17 +221,29 @@ class XiangqiBoardView @JvmOverloads constructor(
         invalidate()
 
         if (mode != XiangqiMode.PVP && !redTurn && (gameStatus == "" || gameStatus == "CHECK")) {
-            aiThinking = true
-            updateStatusAndNotify()
-            aiHandler.postDelayed({
-                val aiMove = chooseAiMove()
+            launchAiMove()
+        }
+    }
+
+    private fun launchAiMove() {
+        aiThinking = true
+        updateStatusAndNotify()
+        val gen = ++aiGeneration
+        val boardCopy = board.clone()
+        val level = mode.level
+
+        thread {
+            val aiMove = chooseAiMove(boardCopy, level)
+            mainHandler.post {
+                if (gen != aiGeneration) return@post
                 aiThinking = false
-                if (aiMove != null) executeMove(aiMove)
-                else {
+                if (aiMove != null && (gameStatus == "" || gameStatus == "CHECK")) {
+                    executeMove(aiMove)
+                } else {
                     updateStatusAndNotify()
                     invalidate()
                 }
-            }, 150L)
+            }
         }
     }
 
@@ -225,57 +258,93 @@ class XiangqiBoardView @JvmOverloads constructor(
         onStateChanged?.invoke(redTurn, gameStatus, undoStack.size, aiThinking)
     }
 
-    private fun isGeneralsFacing(b: IntArray): Boolean {
-        var rr = -1; var rc = -1; var br = -1; var bc = -1
-        for (r in 0..9) for (c in 3..5) {
-            val p = b[idx(r, c)]
-            if (p == 7) { rr = r; rc = c }
-            else if (p == -7) { br = r; bc = c }
-        }
-        if (rr == -1 || br == -1 || rc != bc) return false
-        for (r in (br + 1) until rr) {
-            if (b[idx(r, rc)] != 0) return false
-        }
-        return true
-    }
-
+    /**
+     * Fast direct check detection from the general's square (no full enemy move gen).
+     */
     private fun isGeneralInCheck(b: IntArray, red: Boolean): Boolean {
-        if (isGeneralsFacing(b)) return true
-        val target = if (red) 7 else -7
+        val sign = if (red) 1 else -1
+        val opp = -sign
+        val rowStart = if (red) 7 else 0
+        val rowEnd = if (red) 9 else 2
+
         var gr = -1; var gc = -1
-        for (i in b.indices) {
-            if (b[i] == target) {
-                gr = i / cols; gc = i % cols; break
+        for (r in rowStart..rowEnd) {
+            for (c in 3..5) {
+                if (b[idx(r, c)] == 7 * sign) {
+                    gr = r; gc = c; break
+                }
             }
+            if (gr != -1) break
         }
         if (gr == -1) return true
-        val oppMoves = generatePseudoMoves(b, !red)
-        return oppMoves.any { it.tr == gr && it.tc == gc }
+
+        // 1. Orthogonal rays (Chariot, Cannon, and Flying General)
+        for (k in ORTH_DR.indices) {
+            val dr = ORTH_DR[k]; val dc = ORTH_DC[k]
+            var nr = gr + dr; var nc = gc + dc
+            var screenSeen = false
+            while (nr in 0 until rows && nc in 0 until cols) {
+                val p = b[idx(nr, nc)]
+                if (p != 0) {
+                    if (!screenSeen) {
+                        if (p == 3 * opp || p == 7 * opp) return true
+                        screenSeen = true
+                    } else {
+                        if (p == 2 * opp) return true
+                        break
+                    }
+                }
+                nr += dr; nc += dc
+            }
+        }
+
+        // 2. Enemy Horse attacks (reverse-check leg blocking)
+        for (j in HORSE_ATTACK_OFFSETS) {
+            val hr = gr + j[0]; val hc = gc + j[1]
+            val legR = gr + j[2]; val legC = gc + j[3]
+            if (hr in 0 until rows && hc in 0 until cols &&
+                b[idx(hr, hc)] == 4 * opp && b[idx(legR, legC)] == 0
+            ) {
+                return true
+            }
+        }
+
+        // 3. Enemy Soldier attacks
+        val enemyPawnForwardRow = if (red) gr - 1 else gr + 1
+        if (enemyPawnForwardRow in 0 until rows && b[idx(enemyPawnForwardRow, gc)] == 1 * opp) return true
+        if (gc - 1 >= 0 && b[idx(gr, gc - 1)] == 1 * opp) return true
+        if (gc + 1 < cols && b[idx(gr, gc + 1)] == 1 * opp) return true
+
+        return false
     }
 
-    private fun generateLegalMoves(b: IntArray, red: Boolean): List<XMove> {
-        val pseudo = generatePseudoMoves(b, red)
+    private fun generateLegalMoves(b: IntArray, red: Boolean, capturesOnly: Boolean = false): List<XMove> {
+        val pseudo = generatePseudoMoves(b, red, capturesOnly)
         val legal = ArrayList<XMove>(pseudo.size)
         for (m in pseudo) {
-            val copy = b.clone()
-            copy[idx(m.tr, m.tc)] = copy[idx(m.fr, m.fc)]
-            copy[idx(m.fr, m.fc)] = 0
-            if (!isGeneralInCheck(copy, red)) legal.add(m)
+            val from = idx(m.fr, m.fc)
+            val to = idx(m.tr, m.tc)
+            val cap = b[to]
+            b[to] = b[from]
+            b[from] = 0
+            if (!isGeneralInCheck(b, red)) legal.add(m)
+            b[from] = b[to]
+            b[to] = cap
         }
         return legal
     }
 
-    private fun generatePseudoMoves(b: IntArray, red: Boolean): List<XMove> {
-        val moves = ArrayList<XMove>()
+    private fun generatePseudoMoves(b: IntArray, red: Boolean, capturesOnly: Boolean): List<XMove> {
+        val moves = ArrayList<XMove>(if (capturesOnly) 12 else 40)
         fun isEnemy(t: Int) = if (red) t < 0 else t > 0
-        fun canLand(t: Int) = t == 0 || isEnemy(t)
+        fun canLand(t: Int) = if (capturesOnly) isEnemy(t) else (t == 0 || isEnemy(t))
 
         for (i in b.indices) {
             val p = b[i]
             if (p == 0 || (red && p < 0) || (!red && p > 0)) continue
             val r = i / cols; val c = i % cols
             when (abs(p)) {
-                1 -> { // Soldier
+                1 -> {
                     val dr = if (red) -1 else 1
                     val nr = r + dr
                     if (nr in 0 until rows && canLand(b[idx(nr, c)])) moves.add(XMove(r, c, nr, c))
@@ -285,49 +354,45 @@ class XiangqiBoardView @JvmOverloads constructor(
                         if (c + 1 < cols && canLand(b[idx(r, c + 1)])) moves.add(XMove(r, c, r, c + 1))
                     }
                 }
-                2 -> { // Cannon
-                    val dirs = arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
-                    for ((dr, dc) in dirs) {
-                        var nr = r + dr; var nc = c + dc
+                2 -> {
+                    for (k in ORTH_DR.indices) {
+                        var nr = r + ORTH_DR[k]; var nc = c + ORTH_DC[k]
                         var jumped = false
                         while (nr in 0 until rows && nc in 0 until cols) {
                             val t = b[idx(nr, nc)]
                             if (!jumped) {
-                                if (t == 0) moves.add(XMove(r, c, nr, nc))
-                                else jumped = true
+                                if (t == 0) {
+                                    if (!capturesOnly) moves.add(XMove(r, c, nr, nc))
+                                } else {
+                                    jumped = true
+                                }
                             } else {
                                 if (t != 0) {
                                     if (isEnemy(t)) moves.add(XMove(r, c, nr, nc))
                                     break
                                 }
                             }
-                            nr += dr; nc += dc
+                            nr += ORTH_DR[k]; nc += ORTH_DC[k]
                         }
                     }
                 }
-                3 -> { // Chariot
-                    val dirs = arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
-                    for ((dr, dc) in dirs) {
-                        var nr = r + dr; var nc = c + dc
+                3 -> {
+                    for (k in ORTH_DR.indices) {
+                        var nr = r + ORTH_DR[k]; var nc = c + ORTH_DC[k]
                         while (nr in 0 until rows && nc in 0 until cols) {
                             val t = b[idx(nr, nc)]
-                            if (t == 0) moves.add(XMove(r, c, nr, nc))
-                            else {
+                            if (t == 0) {
+                                if (!capturesOnly) moves.add(XMove(r, c, nr, nc))
+                            } else {
                                 if (isEnemy(t)) moves.add(XMove(r, c, nr, nc))
                                 break
                             }
-                            nr += dr; nc += dc
+                            nr += ORTH_DR[k]; nc += ORTH_DC[k]
                         }
                     }
                 }
-                4 -> { // Horse with leg blocking
-                    val jumps = arrayOf(
-                        intArrayOf(-2, -1, -1, 0), intArrayOf(-2, 1, -1, 0),
-                        intArrayOf(2, -1, 1, 0), intArrayOf(2, 1, 1, 0),
-                        intArrayOf(-1, -2, 0, -1), intArrayOf(1, -2, 0, -1),
-                        intArrayOf(-1, 2, 0, 1), intArrayOf(1, 2, 0, 1)
-                    )
-                    for (j in jumps) {
+                4 -> {
+                    for (j in HORSE_JUMPS) {
                         val legR = r + j[2]; val legC = c + j[3]
                         val nr = r + j[0]; val nc = c + j[1]
                         if (nr in 0 until rows && nc in 0 until cols && b[idx(legR, legC)] == 0 && canLand(b[idx(nr, nc)])) {
@@ -335,29 +400,27 @@ class XiangqiBoardView @JvmOverloads constructor(
                         }
                     }
                 }
-                5 -> { // Elephant with eye blocking & river limit
-                    val steps = arrayOf(-2 to -2, -2 to 2, 2 to -2, 2 to 2)
-                    for ((dr, dc) in steps) {
-                        val nr = r + dr; val nc = c + dc
-                        val eyeR = r + dr / 2; val eyeC = c + dc / 2
+                5 -> {
+                    for (k in DIAG_DR.indices) {
+                        val dr = DIAG_DR[k]; val dc = DIAG_DC[k]
+                        val nr = r + dr * 2; val nc = c + dc * 2
+                        val eyeR = r + dr; val eyeC = c + dc
                         val sideOk = if (red) nr >= 5 else nr <= 4
                         if (nr in 0 until rows && nc in 0 until cols && sideOk && b[idx(eyeR, eyeC)] == 0 && canLand(b[idx(nr, nc)])) {
                             moves.add(XMove(r, c, nr, nc))
                         }
                     }
                 }
-                6 -> { // Advisor inside palace
-                    val steps = arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
-                    for ((dr, dc) in steps) {
-                        val nr = r + dr; val nc = c + dc
+                6 -> {
+                    for (k in DIAG_DR.indices) {
+                        val nr = r + DIAG_DR[k]; val nc = c + DIAG_DC[k]
                         val rowOk = if (red) nr in 7..9 else nr in 0..2
                         if (rowOk && nc in 3..5 && canLand(b[idx(nr, nc)])) moves.add(XMove(r, c, nr, nc))
                     }
                 }
-                7 -> { // General inside palace
-                    val steps = arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
-                    for ((dr, dc) in steps) {
-                        val nr = r + dr; val nc = c + dc
+                7 -> {
+                    for (k in ORTH_DR.indices) {
+                        val nr = r + ORTH_DR[k]; val nc = c + ORTH_DC[k]
                         val rowOk = if (red) nr in 7..9 else nr in 0..2
                         if (rowOk && nc in 3..5 && canLand(b[idx(nr, nc)])) moves.add(XMove(r, c, nr, nc))
                     }
@@ -367,81 +430,268 @@ class XiangqiBoardView @JvmOverloads constructor(
         return moves
     }
 
+    private fun pieceValue(p: Int): Int = when (abs(p)) {
+        1 -> 100
+        2 -> 460
+        3 -> 950
+        4 -> 420
+        5 -> 210
+        6 -> 210
+        7 -> 20000
+        else -> 0
+    }
+
     private fun evaluate(b: IntArray): Int {
         var score = 0
         for (i in b.indices) {
             val p = b[i]
             if (p == 0) continue
+            val isRed = p > 0
+            val ap = abs(p)
             val r = i / cols
-            val base = when (abs(p)) {
-                1 -> 100 + (if (p > 0) (if (r <= 4) 90 else 0) else (if (r >= 5) 90 else 0))
-                2 -> 450
-                3 -> 900
-                4 -> 400
-                5 -> 200
-                6 -> 200
-                7 -> 20000
+            val c = i % cols
+            val relR = if (isRed) r else (9 - r) // 0 = enemy back rank, 9 = own back rank
+            val symC = if (c <= 4) c else (8 - c) // 0 = edge, 4 = center file
+
+            val pst = when (ap) {
+                1 -> { // Soldier: big bonus after crossing river (relR <= 4) and centralizing
+                    if (relR <= 4) 90 + (4 - relR) * 20 + symC * 12 else relR.let { (6 - it) * 6 }
+                }
+                2 -> { // Cannon: central file & enemy rank pressure
+                    (if (symC == 4) 30 else symC * 6) + (if (relR in 2..4) 18 else 0)
+                }
+                3 -> { // Chariot: active open/enemy ranks & near center
+                    (if (relR <= 4) 28 else 0) + (if (relR in 1..2) 20 else 0) + symC * 5
+                }
+                4 -> { // Horse: centralized & advanced
+                    (symC * 10) + (if (relR in 2..5) 26 else if (relR == 6) 10 else 0)
+                }
+                5 -> if (relR == 7) 12 else 0
+                6 -> if (relR == 8 && symC == 4) 14 else 0
+                7 -> if (relR == 9 && symC == 4) 10 else 0
                 else -> 0
             }
-            score += if (p > 0) base else -base
+            val total = pieceValue(p) + pst
+            score += if (isRed) total else -total
         }
         return score
     }
 
-    private fun chooseAiMove(): XMove? {
-        val moves = generateLegalMoves(board, redTurn)
+    private fun moveOrderScore(b: IntArray, m: XMove): Int {
+        val victim = b[idx(m.tr, m.tc)]
+        val attacker = b[idx(m.fr, m.fc)]
+        var s = 0
+        if (victim != 0) s += 10_000 + pieceValue(victim) * 10 - pieceValue(attacker)
+        val center = 4 - abs(4 - m.tc)
+        if (abs(attacker) == 1 && ((attacker > 0 && m.tr <= 4) || (attacker < 0 && m.tr >= 5))) s += 150
+        return s + center * 6
+    }
+
+    private fun chooseAiMove(b: IntArray, level: Int): XMove? {
+        val moves = generateLegalMoves(b, false)
         if (moves.isEmpty()) return null
-        if (mode == XiangqiMode.AI_EASY && Random.nextFloat() < 0.35f) return moves.random()
-        val depth = when (mode) {
-            XiangqiMode.AI_EASY -> 1
-            XiangqiMode.AI_MEDIUM -> 2
-            XiangqiMode.AI_HARD -> 2 // depth 2 with capture ordering stays snappy on 9x10
-            XiangqiMode.PVP -> 1
+
+        val randomChance = when (level) {
+            1 -> 0.60f
+            2 -> 0.32f
+            3 -> 0.14f
+            4 -> 0.05f
+            else -> 0f
         }
-        val ordered = moves.sortedByDescending { abs(board[idx(it.tr, it.tc)]) }
-        var bestMove = ordered.first()
-        var bestScore = Int.MAX_VALUE // AI plays Black (minimizing)
-        for (m in ordered) {
-            val copy = board.clone()
-            copy[idx(m.tr, m.tc)] = copy[idx(m.fr, m.fc)]
-            copy[idx(m.fr, m.fc)] = 0
-            val s = minimax(copy, depth - 1, Int.MIN_VALUE, Int.MAX_VALUE, true)
-            if (s < bestScore) {
-                bestScore = s
-                bestMove = m
+        if (randomChance > 0f && Random.nextFloat() < randomChance) {
+            return moves.random()
+        }
+
+        val maxDepth = when (level) {
+            1 -> 1
+            2 -> 1
+            3 -> 2
+            4 -> 2
+            5 -> 3
+            6 -> 3
+            7 -> 3
+            8 -> 4
+            9 -> 4
+            else -> 5 // Level 10: ultra strong
+        }
+        val useQuiescence = level >= 3
+        val qDepthMax = when {
+            level <= 4 -> 2
+            level <= 7 -> 3
+            else -> 5
+        }
+        val timeBudgetMs = when (level) {
+            1, 2 -> 100L
+            3 -> 160L
+            4 -> 240L
+            5 -> 400L
+            6 -> 650L
+            7 -> 950L
+            8 -> 1500L
+            9 -> 2200L
+            else -> 3200L
+        }
+        val deadline = System.currentTimeMillis() + timeBudgetMs
+
+        val orderedRoot = moves.sortedByDescending { moveOrderScore(b, it) }
+        var bestMove = orderedRoot.first()
+
+        for (depth in 1..maxDepth) {
+            if (System.currentTimeMillis() >= deadline && depth > 1) break
+            var iterBestMove = bestMove
+            var iterBestScore = Int.MAX_VALUE // AI plays Black (minimizing)
+            var alpha = -1_000_000
+            var beta = 1_000_000
+            var timedOut = false
+
+            val candidates = if (depth > 1) {
+                listOf(bestMove) + orderedRoot.filter { it != bestMove }
+            } else {
+                orderedRoot
+            }
+
+            for (m in candidates) {
+                if (System.currentTimeMillis() >= deadline && depth > 1) {
+                    timedOut = true
+                    break
+                }
+                val from = idx(m.fr, m.fc)
+                val to = idx(m.tr, m.tc)
+                val cap = b[to]
+                b[to] = b[from]
+                b[from] = 0
+                val s = minimax(b, depth - 1, alpha, beta, maximizing = true, useQuiescence, qDepthMax, deadline)
+                b[from] = b[to]
+                b[to] = cap
+
+                if (s < iterBestScore) {
+                    iterBestScore = s
+                    iterBestMove = m
+                }
+                if (s < beta) beta = s
+                if (iterBestScore <= -90_000) break
+            }
+
+            if (!timedOut) {
+                bestMove = iterBestMove
+                if (iterBestScore <= -90_000) break
             }
         }
         return bestMove
     }
 
-    private fun minimax(b: IntArray, depth: Int, alphaIn: Int, betaIn: Int, maximizing: Boolean): Int {
-        if (depth == 0) return evaluate(b)
+    private fun minimax(
+        b: IntArray,
+        depth: Int,
+        alphaIn: Int,
+        betaIn: Int,
+        maximizing: Boolean,
+        useQ: Boolean,
+        qDepthMax: Int,
+        deadline: Long
+    ): Int {
+        if (System.currentTimeMillis() >= deadline) return evaluate(b)
+        if (depth <= 0) {
+            return if (useQ) quiescence(b, alphaIn, betaIn, maximizing, qDepthMax, deadline)
+            else evaluate(b)
+        }
+
         val moves = generateLegalMoves(b, maximizing)
-        if (moves.isEmpty()) return if (maximizing) -100_000 else 100_000
+        if (moves.isEmpty()) {
+            return if (maximizing) -100_000 - depth else 100_000 + depth
+        }
+
+        val ordered = moves.sortedByDescending { moveOrderScore(b, it) }
         var alpha = alphaIn
         var beta = betaIn
+
         if (maximizing) {
-            var best = Int.MIN_VALUE
-            for (m in moves) {
-                val copy = b.clone()
-                copy[idx(m.tr, m.tc)] = copy[idx(m.fr, m.fc)]
-                copy[idx(m.fr, m.fc)] = 0
-                best = maxOf(best, minimax(copy, depth - 1, alpha, beta, false))
-                alpha = maxOf(alpha, best)
+            var best = Int.MIN_VALUE / 2
+            for (m in ordered) {
+                val from = idx(m.fr, m.fc)
+                val to = idx(m.tr, m.tc)
+                val cap = b[to]
+                b[to] = b[from]
+                b[from] = 0
+                val s = minimax(b, depth - 1, alpha, beta, false, useQ, qDepthMax, deadline)
+                b[from] = b[to]
+                b[to] = cap
+                if (s > best) best = s
+                if (s > alpha) alpha = s
                 if (beta <= alpha) break
             }
             return best
         } else {
-            var best = Int.MAX_VALUE
-            for (m in moves) {
-                val copy = b.clone()
-                copy[idx(m.tr, m.tc)] = copy[idx(m.fr, m.fc)]
-                copy[idx(m.fr, m.fc)] = 0
-                best = minOf(best, minimax(copy, depth - 1, alpha, beta, true))
-                beta = minOf(beta, best)
+            var best = Int.MAX_VALUE / 2
+            for (m in ordered) {
+                val from = idx(m.fr, m.fc)
+                val to = idx(m.tr, m.tc)
+                val cap = b[to]
+                b[to] = b[from]
+                b[from] = 0
+                val s = minimax(b, depth - 1, alpha, beta, true, useQ, qDepthMax, deadline)
+                b[from] = b[to]
+                b[to] = cap
+                if (s < best) best = s
+                if (s < beta) beta = s
                 if (beta <= alpha) break
             }
             return best
+        }
+    }
+
+    private fun quiescence(
+        b: IntArray,
+        alphaIn: Int,
+        betaIn: Int,
+        maximizing: Boolean,
+        qDepth: Int,
+        deadline: Long
+    ): Int {
+        val standPat = evaluate(b)
+        if (qDepth <= 0 || System.currentTimeMillis() >= deadline) return standPat
+
+        var alpha = alphaIn
+        var beta = betaIn
+        if (maximizing) {
+            if (standPat >= beta) return beta
+            if (standPat > alpha) alpha = standPat
+        } else {
+            if (standPat <= alpha) return alpha
+            if (standPat < beta) beta = standPat
+        }
+
+        val captures = generateLegalMoves(b, maximizing, capturesOnly = true)
+            .sortedByDescending { moveOrderScore(b, it) }
+
+        if (maximizing) {
+            for (m in captures) {
+                val from = idx(m.fr, m.fc)
+                val to = idx(m.tr, m.tc)
+                val cap = b[to]
+                b[to] = b[from]
+                b[from] = 0
+                val score = quiescence(b, alpha, beta, false, qDepth - 1, deadline)
+                b[from] = b[to]
+                b[to] = cap
+                if (score >= beta) return beta
+                if (score > alpha) alpha = score
+            }
+            return alpha
+        } else {
+            for (m in captures) {
+                val from = idx(m.fr, m.fc)
+                val to = idx(m.tr, m.tc)
+                val cap = b[to]
+                b[to] = b[from]
+                b[from] = 0
+                val score = quiescence(b, alpha, beta, true, qDepth - 1, deadline)
+                b[from] = b[to]
+                b[to] = cap
+                if (score <= alpha) return alpha
+                if (score < beta) beta = score
+            }
+            return beta
         }
     }
 
@@ -460,7 +710,7 @@ class XiangqiBoardView @JvmOverloads constructor(
         return try {
             val parts = data.split('|')
             if (parts.size < 4) return false
-            mode = XiangqiMode.valueOf(parts[0])
+            mode = XiangqiMode.fromSaved(parts[0])
             redTurn = parts[1] == "1"
             val vals = parts[2].split(',')
             if (vals.size != rows * cols) return false
@@ -490,16 +740,13 @@ class XiangqiBoardView @JvmOverloads constructor(
         val riverTop = boardPadding + 4 * cellSize
         val riverBot = boardPadding + 5 * cellSize
 
-        // River background
         rect.set(boardPadding, riverTop, endX, riverBot)
         canvas.drawRect(rect, riverBgPaint)
 
-        // Horizontal lines
         for (r in 0 until rows) {
             val y = boardPadding + r * cellSize
             canvas.drawLine(boardPadding, y, endX, y, gridPaint)
         }
-        // Vertical lines (broken across river except edges)
         for (c in 0 until cols) {
             val x = boardPadding + c * cellSize
             if (c == 0 || c == cols - 1) {
@@ -509,7 +756,6 @@ class XiangqiBoardView @JvmOverloads constructor(
                 canvas.drawLine(x, riverBot, x, endY, gridPaint)
             }
         }
-        // Palace diagonals
         val pxL = boardPadding + 3 * cellSize
         val pxR = boardPadding + 5 * cellSize
         canvas.drawLine(pxL, boardPadding, pxR, boardPadding + 2 * cellSize, gridPaint)
@@ -517,12 +763,10 @@ class XiangqiBoardView @JvmOverloads constructor(
         canvas.drawLine(pxL, boardPadding + 7 * cellSize, pxR, endY, gridPaint)
         canvas.drawLine(pxR, boardPadding + 7 * cellSize, pxL, endY, gridPaint)
 
-        // River text
         val ry = (riverTop + riverBot) * 0.5f - (riverTextPaint.descent() + riverTextPaint.ascent()) * 0.5f
         canvas.drawText("楚 河", boardPadding + 2f * cellSize, ry, riverTextPaint)
         canvas.drawText("漢 界", boardPadding + 6f * cellSize, ry, riverTextPaint)
 
-        // Last move highlight
         lastMove?.let {
             val fx = boardPadding + it.fc * cellSize
             val fy = boardPadding + it.fr * cellSize
@@ -532,7 +776,6 @@ class XiangqiBoardView @JvmOverloads constructor(
             canvas.drawCircle(tx, ty, cellSize * 0.44f, lastMovePaint)
         }
 
-        // Pieces
         val radius = cellSize * 0.42f
         textPaint.textSize = cellSize * 0.46f
         val textOffset = (textPaint.descent() + textPaint.ascent()) * 0.5f
@@ -555,7 +798,6 @@ class XiangqiBoardView @JvmOverloads constructor(
             canvas.drawText(pieceChar(p), cx, cy - textOffset, textPaint)
         }
 
-        // Legal move markers
         for (m in legalTargets) {
             val cx = boardPadding + m.tc * cellSize
             val cy = boardPadding + m.tr * cellSize
@@ -565,7 +807,28 @@ class XiangqiBoardView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        aiHandler.removeCallbacksAndMessages(null)
+        aiGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        private val ORTH_DR = intArrayOf(-1, 1, 0, 0)
+        private val ORTH_DC = intArrayOf(0, 0, -1, 1)
+        private val DIAG_DR = intArrayOf(-1, -1, 1, 1)
+        private val DIAG_DC = intArrayOf(-1, 1, -1, 1)
+        private val HORSE_JUMPS = arrayOf(
+            intArrayOf(-2, -1, -1, 0), intArrayOf(-2, 1, -1, 0),
+            intArrayOf(2, -1, 1, 0), intArrayOf(2, 1, 1, 0),
+            intArrayOf(-1, -2, 0, -1), intArrayOf(1, -2, 0, -1),
+            intArrayOf(-1, 2, 0, 1), intArrayOf(1, 2, 0, 1)
+        )
+        // Reverse offsets from General square to enemy Horse + its blocking leg
+        private val HORSE_ATTACK_OFFSETS = arrayOf(
+            intArrayOf(-2, -1, -1, -1), intArrayOf(-2, 1, -1, 1),
+            intArrayOf(2, -1, 1, -1), intArrayOf(2, 1, 1, 1),
+            intArrayOf(-1, -2, -1, -1), intArrayOf(1, -2, 1, -1),
+            intArrayOf(-1, 2, -1, 1), intArrayOf(1, 2, 1, 1)
+        )
     }
 }
